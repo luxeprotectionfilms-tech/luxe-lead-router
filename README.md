@@ -28,3 +28,10 @@ Edit `data/installers.json`: set `leadEmail` to the address the shop owner suppl
 Validates → Zoho dedupe (Leads by email → Contacts by email → company-name flag) → create or update Lead with `FT_*` fields, Lead Source `LUXE FORMA`, Lead Status `Trial Requested`, tag `FORMA-TRIAL` (best effort) → emails `sales1@` (subject `NEW LUXE FORMA TRIAL APPLICATION — <Business>`, bcc info@ with `LUXE-FORMA-JSON` block for the hourly sync job) → applicant confirmation. Never provisions software.
 Repeat applicants: updated in place, original Lead Source + `FT_Applied_At` preserved, customer statuses (Approved / First Order / Reorder) never downgraded, each application logged as a Note.
 Test: `node test/forma.js` (offline, mocks Zoho + SMTP).
+
+## LUXE Limited Warranty claims
+`POST /api/warranty-claim` (multipart) — Shopify page `/pages/warranty-claim`, form source `public/luxe-warranty-claim-page.html`.
+Required: filer type, installer block (shop, contact, email, phone, city, state), owner name + phone (owner email required when the owner files), year/make/model, 17-char VIN, install date, product, date noticed, defect type, areas, description, installer-contacted, removed/reinstalled, attestation, and **four files**: 3 photos + proof of installation (JPG/PNG/WEBP/HEIC/PDF, 10 MB each; the page resizes photos in-browser first).
+Sends: warranty desk (`WARRANTY_EMAIL`, default Warranty@luxeprotectionfilms.com) with the 4 files attached + bcc `LEAD_ARCHIVE_EMAIL` with a `LUXE-WARRANTY-JSON` block; confirmation to the filer, cc the installer. Claim ID format `LUXE-WC-YYMMDD-XXXX`.
+Eligibility flags (never reject — subject gets `[REVIEW]`): install >5 or >10 yrs ago, filed >30 days after noticing, film removed/reinstalled, installer not contacted first, owner filing with no work order.
+Test: `node test/warranty.js` (offline, mocks SMTP). Needs `npm install` (adds `multer`).
