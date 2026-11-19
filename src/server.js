@@ -4,6 +4,7 @@ const { route, priorityFor, installers, publicInstaller } = require('./routing')
 const zoho = require('./zoho');
 const mail = require('./mail');
 const forma = require('./forma');
+const warranty = require('./warranty');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -61,7 +62,7 @@ function validate(b) {
   return { lead, errors };
 }
 
-app.get('/api/health', (req, res) => res.json({ ok: true, installers: installers.length, zoho: zoho.enabled(), mail: mail.enabled() }));
+app.get('/api/health', (req, res) => res.json({ ok: true, installers: installers.length, zoho: zoho.enabled(), mail: mail.enabled(), warranty: true }));
 
 // Public dataset for maps (no emails).
 app.get('/api/installers', (req, res) => {
@@ -94,6 +95,9 @@ app.post('/api/installer-lead', async (req, res) => {
 
 // LUXE FORMA 7-Day Trial applications (Shopify /pages/luxe-forma-trial).
 app.post('/api/forma-trial', (req, res) => forma.handle(req, res, rateLimited));
+
+// LUXE Limited Warranty claims (Shopify /pages/warranty-claim) — multipart, 4 photos.
+app.post('/api/warranty-claim', (req, res) => warranty.handle(req, res, rateLimited));
 
 const PORT = process.env.PORT || 8080;
 if (require.main === module) app.listen(PORT, () => console.log(`luxe-lead-router on :${PORT} (zoho=${zoho.enabled()} mail=${mail.enabled()})`));
