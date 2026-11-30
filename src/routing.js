@@ -1,9 +1,73 @@
 'use strict';
+// Installer roster + lead routing.
+// Source of truth = the WordPress installer locator (Agile Store Locator) at luxeprotectionfilms.com/installer-locator.
+// The roster is pulled live from WordPress every 10 minutes. data/installers.json is the fallback snapshot
+// (used if WordPress can't be reached) and the place for extra approved lead emails a WP profile doesn't have.
 const zipcodes = require('zipcodes');
-const installers = require('../data/installers.json');
+const snapshot = require('../data/installers.json');
 
 const COVERAGE_MILES = Number(process.env.COVERAGE_MILES || 150);
 const NEAREST_COUNT = 3;
+const WP_STORES_URL = process.env.WP_STORES_URL ||
+  'https://luxeprotectionfilms.com/wp-admin/admin-ajax.php?action=asl_load_stores&load_all=1&layout=1&lang=';
+const REFRESH_MS = Number(process.env.WP_REFRESH_MS || 10 * 60 * 1000);
+// Stores that stay on the map but never receive leads. 29 = Silicon Valley Autospa (closed).
+const EXCLUDE_IDS = new Set((process.env.EXCLUDE_STORE_IDS || '29').split(',').map(s => s.trim()).filter(Boolean));
+
+const norm = s => String(s || '').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9]+/g, ' ').trim();
+const emailOk = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e || '').trim());
+
+// Approved lead emails from the snapshot, for shops whose WP profile has no email (e.g. KayWrapz).
+function snapshotEmail(name, city) {
+  const n = norm(name), c = norm(city);
+  const hit = snapshot.find(i => i.leadEmailApproved && i.leadEmail && norm(i.name) === n && (!c || !i.city || norm(i.city) === c)) ||
+              snapshot.find(i => i.leadEmailApproved && i.leadEmail && norm(i.name) === n);
+  return hit ? hit.leadEmail : '';
+}
+
+function tierFrom(path) {
+  const p = String(path || '').toLowerCase();
+  if (p.includes('elite')) return 'ELITE Installer';
+  if (p.includes('certified')) return 'Certified Installer';
+  return 'LUXE Installer';
+}
+
+function fromWp(s) {
+  const lat = parseFloat(s.lat), lng = parseFloat(s.lng);
+  const email = String(s.email || '').trim();
+  const leadEmail = emailOk(email) ? email : snapshotEmail(s.title, s.city);
+  return {
+    id: `asl-${s.id}`, storeId: String(s.id),
+    name: String(s.title || '').replace(/&amp;/g, '&').trim(),
+    tier: tierFrom(s.path),
+    address: s.street || '', city: s.city || '', state: s.state || '', zip: s.postal_code || '',
+    country: s.country_code || '', phone: s.phone || '', website: s.website || '',
+    hours: s.days_str || '',
+    leadEmail, leadEmailApproved: !!leadEmail,
+    lat: Number.isFinite(lat) && Math.abs(lat) <= 90 ? lat : null,
+    lng: Number.isFinite(lng) && Math.abs(lng) <= 180 ? lng : null
+  };
+}
+
+let roster = snapshot.filter(i => !EXCLUDE_IDS.has(String(i.storeId || '')));
+let source = { from: 'snapshot', at: null, error: null };
+
+async function refresh() {
+  try {
+    const r = await fetch(WP_STORES_URL, { headers: { 'User-Agent': 'luxe-lead-router/1.1', Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const rows = await r.json();
+    if (!Array.isArray(rows) || rows.length < 5) throw new Error('unexpected payload');
+    roster = rows.filter(s => !EXCLUDE_IDS.has(String(s.id))).map(fromWp);
+    source = { from: 'wordpress', at: new Date().toISOString(), error: null };
+  } catch (e) {
+    source = { ...source, error: e.message, failedAt: new Date().toISOString() };
+    console.log(JSON.stringify({ event: 'roster_refresh_failed', error: e.message, keeping: source.from }));
+  }
+  return roster;
+}
+let timer = null;
+function start() { if (timer) return; refresh(); timer = setInterval(refresh, REFRESH_MS); if (timer.unref) timer.unref(); }
 
 function haversineMi(lat1, lng1, lat2, lng2) {
   const R = 3958.8, toRad = d => d * Math.PI / 180;
@@ -12,12 +76,11 @@ function haversineMi(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-// Resolve consumer location. US zip via offline table; anything else unresolved → no coverage.
+// Resolve consumer location. US zip via offline table; anything else unresolved.
 function resolveLocation({ zip, country }) {
   const c = (country || 'US').toUpperCase();
   if (c === 'US' || c === 'USA') {
-    const z = String(zip || '').trim().slice(0, 5);
-    const r = zipcodes.lookup(z);
+    const r = zipcodes.lookup(String(zip || '').trim().slice(0, 5));
     if (r) return { lat: r.latitude, lng: r.longitude, city: r.city, state: r.state, country: 'US' };
   }
   return null;
@@ -31,22 +94,46 @@ function publicInstaller(i, distance) {
   };
 }
 
+function findSelected(lead) {
+  const id = String(lead.installerId || '').trim();
+  if (id) {
+    const hit = roster.find(i => i.storeId === id || i.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function route(lead) {
   const loc = resolveLocation(lead);
-  if (!loc) {
-    return { covered: false, location: null, nearest: [], assigned: null, reason: 'location_unresolved' };
-  }
-  const ranked = installers
+  const ranked = loc ? roster
     .filter(i => i.lat != null && i.lng != null)
     .map(i => ({ i, d: haversineMi(loc.lat, loc.lng, i.lat, i.lng) }))
-    .sort((a, b) => a.d - b.d);
-  const nearest = ranked.slice(0, NEAREST_COUNT);
+    .sort((a, b) => a.d - b.d) : [];
+  // Nearest list for display — one entry per shop name + city (the map has a duplicate or two).
+  const seen = new Set(), uniq = [];
+  for (const r of ranked) { const k = norm(r.i.name) + '|' + norm(r.i.city); if (!seen.has(k)) { seen.add(k); uniq.push(r); } }
+  const nearest = uniq.slice(0, NEAREST_COUNT);
+  const distOf = i => { const r = ranked.find(x => x.i === i); return r ? r.d : null; };
+
+  // 1) Customer clicked "Get a Free Quote" on a specific shop → that shop gets the lead, whatever the distance.
+  const selected = findSelected(lead);
+  if (selected) {
+    const d = distOf(selected);
+    const pub = publicInstaller(selected, d);
+    return {
+      covered: true, location: loc, selected: pub,
+      nearest: nearest.length ? nearest.map(r => publicInstaller(r.i, r.d)) : [pub],
+      assigned: selected.leadEmailApproved ? { ...pub, leadEmail: selected.leadEmail } : null,
+      reason: selected.leadEmailApproved ? 'selected' : 'selected_no_email'
+    };
+  }
+
+  // 2) General "Get Matched" form → nearest shop with a lead email inside coverage.
+  if (!loc) return { covered: false, location: null, nearest: [], assigned: null, reason: 'location_unresolved' };
   const covered = nearest.length > 0 && nearest[0].d <= COVERAGE_MILES;
-  // Assign to the single nearest installer that is inside coverage AND approved to receive consumer leads.
   const assignable = ranked.find(r => r.d <= COVERAGE_MILES && r.i.leadEmailApproved && r.i.leadEmail);
   return {
-    covered,
-    location: loc,
+    covered, location: loc,
     nearest: nearest.map(r => publicInstaller(r.i, r.d)),
     assigned: assignable ? { ...publicInstaller(assignable.i, assignable.d), leadEmail: assignable.i.leadEmail } : null,
     reason: covered ? (assignable ? 'assigned' : 'covered_no_approved_email') : 'out_of_coverage'
@@ -58,4 +145,9 @@ function priorityFor(year) {
   return Number.isFinite(y) && y >= 2020 ? 'High (2020+)' : 'Standard (2019-)';
 }
 
-module.exports = { route, priorityFor, installers, publicInstaller, COVERAGE_MILES };
+module.exports = {
+  route, priorityFor, publicInstaller, COVERAGE_MILES, refresh, start, fromWp,
+  getInstallers: () => roster, rosterSource: () => source,
+  // back-compat: some callers read .installers
+  get installers() { return roster; }
+};

@@ -29,7 +29,9 @@ function buildLead(lead, routing, priority) {
     `Vehicle: ${lead.vehicleYear} ${lead.vehicle}`,
     `Film interest: ${lead.product}`,
     `Zip: ${lead.zip} ${lead.state || ''} ${lead.country || 'US'}`.trim(),
-    routing.assigned ? `Routed to: ${routing.assigned.name} (${routing.assigned.distanceMi} mi)` : `Routing: ${routing.reason}`,
+    routing.selected ? `Customer selected: ${routing.selected.name} (${routing.selected.city || ''})` : 'Customer used the general match form',
+    routing.assigned ? `Routed to: ${routing.assigned.name}${routing.assigned.city ? ' — ' + routing.assigned.city : ''}${routing.assigned.distanceMi != null ? ` (${routing.assigned.distanceMi} mi)` : ''}` : `Routing: ${routing.reason}`,
+    routing.assigned ? `Routed email: ${routing.assigned.leadEmail}` : '',
     routing.nearest.length ? `Nearest: ${routing.nearest.map(n => `${n.name} ${n.distanceMi}mi`).join('; ')}` : '',
     lead.message ? `Notes: ${lead.message}` : ''
   ].filter(Boolean).join('\n');
@@ -49,9 +51,9 @@ function buildLead(lead, routing, priority) {
     IL_Vehicle_Year: String(lead.vehicleYear),
     IL_Film_Interest: lead.product,
     IL_Priority: priority,
-    IL_Routed_Installer: routing.assigned ? routing.assigned.name : (routing.covered ? 'Corporate (no approved email)' : 'Corporate (no coverage)'),
+    IL_Routed_Installer: routing.assigned ? routing.assigned.name : (routing.reason === 'selected_no_email' ? `Corporate (no email: ${routing.selected.name})` : routing.covered ? 'Corporate (no approved email)' : 'Corporate (no coverage)'),
     IL_Coverage: routing.covered ? 'Covered' : 'No coverage',
-    IL_Distance_Mi: routing.nearest[0] ? routing.nearest[0].distanceMi : null,
+    IL_Distance_Mi: routing.assigned && routing.assigned.distanceMi != null ? routing.assigned.distanceMi : (routing.nearest[0] ? routing.nearest[0].distanceMi : null),
     IL_Consent: !!lead.consent,
     IL_Source_Site: lead.source
   };
@@ -60,11 +62,11 @@ function buildLead(lead, routing, priority) {
 async function createLead(lead, routing, priority) {
   if (!enabled()) return { skipped: true };
   const token = await accessToken();
-  const tags = ['INSTALL-LEAD', 'CONSUMER', priority.startsWith('High') ? 'IL-HIGH' : 'IL-STANDARD', routing.covered ? 'IL-COVERED' : 'IL-NO-COVERAGE'];
+  // No Tag field: the Zoho org is at its 60-tag limit and a Tag on create makes the whole insert fail.
   const r = await fetch(`${API}/crm/v2/Leads`, {
     method: 'POST',
     headers: { Authorization: `Zoho-oauthtoken ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ data: [{ ...buildLead(lead, routing, priority), Tag: tags.map(name => ({ name })) }], trigger: ['workflow'] })
+    body: JSON.stringify({ data: [buildLead(lead, routing, priority)], trigger: ['workflow'] })
   });
   const j = await r.json();
   const d = j.data && j.data[0];

@@ -1,6 +1,8 @@
 'use strict';
 const express = require('express');
-const { route, priorityFor, installers, publicInstaller } = require('./routing');
+const roster = require('./routing');
+const { route, priorityFor, publicInstaller } = roster;
+roster.start(); // pull the roster from the WordPress locator now and every 10 min
 const zoho = require('./zoho');
 const mail = require('./mail');
 const forma = require('./forma');
@@ -47,7 +49,8 @@ function validate(b) {
     phone: s(b.phone, 30), zip: s(b.zip, 12), state: s(b.state, 40).toUpperCase(), country: s(b.country || 'US', 2).toUpperCase(),
     vehicle: s(b.vehicle, 80), vehicleYear: s(b.vehicleYear, 4), product: s(b.product, 40),
     message: s(b.message, 1500), consent: b.consent === true || b.consent === 'true' || b.consent === 'on' || b.consent === '1',
-    source: s(b.source || 'unknown', 40)
+    source: s(b.source || 'unknown', 40),
+    installerId: s(b.installerId, 20), installer: s(b.installer, 120)
   };
   const errors = [];
   if (!lead.firstName) errors.push('firstName');
@@ -62,12 +65,15 @@ function validate(b) {
   return { lead, errors };
 }
 
-app.get('/api/health', (req, res) => res.json({ ok: true, installers: installers.length, zoho: zoho.enabled(), mail: mail.enabled(), warranty: true }));
+app.get('/api/health', (req, res) => {
+  const list = roster.getInstallers();
+  res.json({ ok: true, installers: list.length, withLeadEmail: list.filter(i => i.leadEmailApproved).length, roster: roster.rosterSource(), zoho: zoho.enabled(), mail: mail.enabled(), warranty: true });
+});
 
 // Public dataset for maps (no emails).
 app.get('/api/installers', (req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.json(installers.map(i => publicInstaller(i)));
+  res.setHeader('Cache-Control', 'public, max-age=600');
+  res.json(roster.getInstallers().map(i => publicInstaller(i)));
 });
 
 // Nearest lookup (no lead created) — used by the form's live "nearest shops" preview.
@@ -86,7 +92,7 @@ app.post('/api/installer-lead', async (req, res) => {
   const priority = priorityFor(lead.vehicleYear);
   const out = { ok: true, covered: routing.covered, priority, assigned: routing.assigned ? routing.assigned.name : null, nearest: routing.nearest };
 
-  const log = { t: new Date().toISOString(), lead: { ...lead, message: undefined }, routing: { covered: routing.covered, reason: routing.reason, assigned: routing.assigned?.id }, priority };
+  const log = { t: new Date().toISOString(), lead: { ...lead, message: undefined }, routing: { covered: routing.covered, reason: routing.reason, assigned: routing.assigned?.id, selected: routing.selected?.id }, priority };
   try { out.mail = await mail.sendAll(lead, routing, priority); } catch (e) { out.mailError = true; log.mailError = e.message; }
   try { const z = await zoho.createLead(lead, routing, priority); out.zoho = z.id || (z.skipped ? 'skipped' : null); } catch (e) { out.zohoError = true; log.zohoError = e.message; }
   console.log(JSON.stringify({ event: 'installer_lead', ...log, mail: out.mail, zoho: out.zoho }));
