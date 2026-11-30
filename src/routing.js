@@ -14,6 +14,10 @@ const REFRESH_MS = Number(process.env.WP_REFRESH_MS || 10 * 60 * 1000);
 // Stores that stay on the map but never receive leads. 29 = Silicon Valley Autospa (closed).
 const EXCLUDE_IDS = new Set((process.env.EXCLUDE_STORE_IDS || '29').split(',').map(s => s.trim()).filter(Boolean));
 
+// Extra lead inboxes by locator store id — the WP profile field only takes one address.
+// 65 = Autoland (Honolulu): owner wants both inboxes (30 Nov 2026).
+const EXTRA_EMAILS = { 65: ['Phatrods@gmail.com'] };
+
 const norm = s => String(s || '').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9]+/g, ' ').trim();
 const emailOk = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e || '').trim());
 
@@ -35,7 +39,9 @@ function tierFrom(path) {
 function fromWp(s) {
   const lat = parseFloat(s.lat), lng = parseFloat(s.lng);
   const email = String(s.email || '').trim();
-  const leadEmail = emailOk(email) ? email : snapshotEmail(s.title, s.city);
+  let leadEmail = emailOk(email) ? email : snapshotEmail(s.title, s.city);
+  const extras = (EXTRA_EMAILS[s.id] || []).filter(e => emailOk(e) && norm(e) !== norm(leadEmail));
+  if (extras.length) leadEmail = [leadEmail, ...extras].filter(Boolean).join(', ');
   return {
     id: `asl-${s.id}`, storeId: String(s.id),
     name: String(s.title || '').replace(/&amp;/g, '&').trim(),
