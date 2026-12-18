@@ -50,6 +50,7 @@ function validate(b) {
     vehicle: s(b.vehicle, 80), vehicleYear: s(b.vehicleYear, 4), product: s(b.product, 40),
     message: s(b.message, 1500), consent: b.consent === true || b.consent === 'true' || b.consent === 'on' || b.consent === '1',
     source: s(b.source || 'unknown', 40),
+    consentScope: s(b.consentScope, 20) === 'installers' ? 'installers' : 'installer',
     installerId: s(b.installerId, 20), installer: s(b.installer, 120)
   };
   const errors = [];
@@ -90,9 +91,9 @@ app.post('/api/installer-lead', async (req, res) => {
 
   const routing = route(lead);
   const priority = priorityFor(lead.vehicleYear);
-  const out = { ok: true, covered: routing.covered, priority, assigned: routing.assigned ? routing.assigned.name : null, nearest: routing.nearest };
+  const out = { ok: true, covered: routing.covered, priority, assigned: routing.recipients.length ? routing.recipients.map(r => r.name).join(' and ') : null, sharedWith: routing.recipients.length, nearest: routing.nearest };
 
-  const log = { t: new Date().toISOString(), lead: { ...lead, message: undefined }, routing: { covered: routing.covered, reason: routing.reason, assigned: routing.assigned?.id, selected: routing.selected?.id }, priority };
+  const log = { t: new Date().toISOString(), lead: { ...lead, message: undefined }, routing: { covered: routing.covered, reason: routing.reason, assigned: routing.assigned?.id, recipients: routing.recipients.map(r => r.id), selected: routing.selected?.id }, priority };
   try { out.mail = await mail.sendAll(lead, routing, priority); } catch (e) { out.mailError = true; log.mailError = e.message; }
   try { const z = await zoho.createLead(lead, routing, priority); out.zoho = z.id || (z.skipped ? 'skipped' : null); } catch (e) { out.zohoError = true; log.zohoError = e.message; }
   console.log(JSON.stringify({ event: 'installer_lead', ...log, mail: out.mail, zoho: out.zoho }));

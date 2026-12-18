@@ -628,5 +628,23 @@
     "leadEmailApproved": true,
     "lat": 29.8851238,
     "lng": -97.6828963
+  },
+  {
+    "id": "asl-74",
+    "storeId": "74",
+    "name": "JJ Detailing & PPF",
+    "tier": "ELITE Installer",
+    "address": "37401 Glenmoor Dr, Unit B",
+    "city": "Fremont",
+    "state": "CA",
+    "zip": "94536",
+    "country": "US",
+    "phone": "(510) 376-9699",
+    "website": "https://jjdetailing.luxeprotectionfilms.com/",
+    "hours": "Mon–Fri 8 AM – 5 PM, by appointment",
+    "leadEmail": "jjmobiledetailing1@gmail.com",
+    "leadEmailApproved": true,
+    "lat": 37.5504428,
+    "lng": -122.0134617
   }
 ]

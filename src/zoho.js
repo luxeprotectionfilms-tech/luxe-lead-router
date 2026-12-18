@@ -30,8 +30,8 @@ function buildLead(lead, routing, priority) {
     `Film interest: ${lead.product}`,
     `Zip: ${lead.zip} ${lead.state || ''} ${lead.country || 'US'}`.trim(),
     routing.selected ? `Customer selected: ${routing.selected.name} (${routing.selected.city || ''})` : 'Customer used the general match form',
-    routing.assigned ? `Routed to: ${routing.assigned.name}${routing.assigned.city ? ' — ' + routing.assigned.city : ''}${routing.assigned.distanceMi != null ? ` (${routing.assigned.distanceMi} mi)` : ''}` : `Routing: ${routing.reason}`,
-    routing.assigned ? `Routed email: ${routing.assigned.leadEmail}` : '',
+    routing.recipients.length > 1 ? `Shared with: ${routing.recipients.map(x => `${x.name}${x.city ? ' — ' + x.city : ''} (${x.distanceMi} mi)`).join('; ')}` : routing.assigned ? `Routed to: ${routing.assigned.name}${routing.assigned.city ? ' — ' + routing.assigned.city : ''}${routing.assigned.distanceMi != null ? ` (${routing.assigned.distanceMi} mi)` : ''}` : `Routing: ${routing.reason}`,
+    routing.assigned ? `Routed email: ${routing.recipients.map(x => x.leadEmail).join(', ')}` : '',
     routing.nearest.length ? `Nearest: ${routing.nearest.map(n => `${n.name} ${n.distanceMi}mi`).join('; ')}` : '',
     lead.message ? `Notes: ${lead.message}` : ''
   ].filter(Boolean).join('\n');
@@ -51,7 +51,7 @@ function buildLead(lead, routing, priority) {
     IL_Vehicle_Year: String(lead.vehicleYear),
     IL_Film_Interest: lead.product,
     IL_Priority: priority,
-    IL_Routed_Installer: routing.assigned ? routing.assigned.name : (routing.reason === 'selected_no_email' ? `Corporate (no email: ${routing.selected.name})` : routing.covered ? 'Corporate (no approved email)' : 'Corporate (no coverage)'),
+    IL_Routed_Installer: routing.recipients.length ? routing.recipients.map(x => x.name).join(' + ').slice(0, 120) : (routing.reason === 'selected_no_email' ? `Corporate (no email: ${routing.selected.name})` : routing.covered ? 'Corporate (no approved email)' : 'Corporate (no coverage)'),
     IL_Coverage: routing.covered ? 'Covered' : 'No coverage',
     IL_Distance_Mi: routing.assigned && routing.assigned.distanceMi != null ? routing.assigned.distanceMi : (routing.nearest[0] ? routing.nearest[0].distanceMi : null),
     IL_Consent: !!lead.consent,

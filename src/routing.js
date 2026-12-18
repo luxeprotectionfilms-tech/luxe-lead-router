@@ -8,6 +8,14 @@ const snapshot = require('../data/installers.json');
 
 const COVERAGE_MILES = Number(process.env.COVERAGE_MILES || 150);
 const NEAREST_COUNT = 3;
+// Shared leads (CEO, 18 Dec 2026): when shops overlap, each of them gets the lead and whoever replies first can win it.
+// The nearest shop always gets it; others join when they are within SHARE_MILES of the customer, or within
+// SHARE_SLACK_MILES of the nearest shop's distance. At most SHARE_MAX shops.
+// Applies only when the customer consented to more than one installer (lead.consentScope === 'installers')
+// and did not pick a specific shop.
+const SHARE_MILES = Number(process.env.SHARE_MILES || 10);
+const SHARE_SLACK_MILES = Number(process.env.SHARE_SLACK_MILES || 3);
+const SHARE_MAX = Math.max(1, Number(process.env.SHARE_MAX || 3));
 const WP_STORES_URL = process.env.WP_STORES_URL ||
   'https://luxeprotectionfilms.com/wp-admin/admin-ajax.php?action=asl_load_stores&load_all=1&layout=1&lang=';
 const REFRESH_MS = Number(process.env.WP_REFRESH_MS || 10 * 60 * 1000);
@@ -130,18 +138,34 @@ function route(lead) {
       covered: true, location: loc, selected: pub,
       nearest: nearest.length ? nearest.map(r => publicInstaller(r.i, r.d)) : [pub],
       assigned: selected.leadEmailApproved ? { ...pub, leadEmail: selected.leadEmail } : null,
+      recipients: selected.leadEmailApproved ? [{ ...pub, leadEmail: selected.leadEmail }] : [],
       reason: selected.leadEmailApproved ? 'selected' : 'selected_no_email'
     };
   }
 
   // 2) General "Get Matched" form → nearest shop with a lead email inside coverage.
-  if (!loc) return { covered: false, location: null, nearest: [], assigned: null, reason: 'location_unresolved' };
+  if (!loc) return { covered: false, location: null, nearest: [], assigned: null, recipients: [], reason: 'location_unresolved' };
   const covered = nearest.length > 0 && nearest[0].d <= COVERAGE_MILES;
-  const assignable = ranked.find(r => r.d <= COVERAGE_MILES && r.i.leadEmailApproved && r.i.leadEmail);
+  const eligible = ranked.filter(r => r.d <= COVERAGE_MILES && r.i.leadEmailApproved && r.i.leadEmail);
+  const assignable = eligible[0];
+  const recipients = [];
+  if (assignable) {
+    const reach = Math.max(SHARE_MILES, assignable.d + SHARE_SLACK_MILES);
+    const max = lead.consentScope === 'installers' ? SHARE_MAX : 1;
+    const inboxes = new Set();
+    for (const r of eligible) {
+      if (recipients.length >= max || r.d > reach) break;
+      const inbox = String(r.i.leadEmail).toLowerCase();
+      if (inboxes.has(inbox)) continue; // one owner, two locations = one email
+      inboxes.add(inbox);
+      recipients.push({ ...publicInstaller(r.i, r.d), leadEmail: r.i.leadEmail });
+    }
+  }
   return {
     covered, location: loc,
     nearest: nearest.map(r => publicInstaller(r.i, r.d)),
-    assigned: assignable ? { ...publicInstaller(assignable.i, assignable.d), leadEmail: assignable.i.leadEmail } : null,
+    assigned: recipients[0] || null,
+    recipients,
     reason: covered ? (assignable ? 'assigned' : 'covered_no_approved_email') : 'out_of_coverage'
   };
 }
